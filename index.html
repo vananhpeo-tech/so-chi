@@ -515,6 +515,11 @@ async function start(session){
  showLast(st.data&&st.data.last_ingest);
  if(!S.token&&!st.error){const t=newToken();const {error}=await sbc.from('settings').upsert({user_id:uid,ingest_token:t,budgets:S.cfg.budgets||{}});if(!error)S.token=t}
  showHook();render();takeShared();
+ // Tải lại khi quay lại app (điện thoại hay tạm dừng kết nối realtime lúc chạy nền)
+ const reload=async()=>{const r=await sbc.from('tx').select('id,amt,dir,cat,note,src,ts,bal').order('ts',{ascending:false}).limit(5000);if(!r.error){const before=new Set(S.tx.map(x=>x.id));S.tx=r.data.map(norm);const nv=S.tx.filter(x=>!before.has(x.id)&&x.src==='vcb').sort((a,b)=>b.ts-a.ts)[0];if(nv){last={...nv,ai:0};lastN=1;toast('VCB vừa báo: '+(nv.dir==='in'?'+':'−')+fmt(nv.amt)+' đ · '+CN[nv.cat])}render()}
+  const st2=await sbc.from('settings').select('last_ingest').maybeSingle();if(st2.data)showLast(st2.data.last_ingest)};
+ document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')reload()});
+ window.addEventListener('focus',reload);setInterval(()=>{if(document.visibilityState==='visible')reload()},60000);
  chan=sbc.channel('so-chi-'+uid)
   .on('postgres_changes',{event:'*',schema:'public',table:'tx',filter:'user_id=eq.'+uid},p=>{
     if(p.eventType==='DELETE'){S.tx=S.tx.filter(x=>x.id!==(p.old&&p.old.id))}

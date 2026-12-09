@@ -39,6 +39,10 @@ create policy "own rules" on public.rules for all using (user_id = auth.uid()) w
 drop policy if exists "own settings" on public.settings;
 create policy "own settings" on public.settings for all using (user_id = auth.uid()) with check (user_id = auth.uid());
 
+-- Quyền truy cập API cho người dùng đã đăng nhập và máy chủ
+grant select, insert, update, delete on public.tx, public.rules, public.settings to authenticated;
+grant all on public.tx, public.rules, public.settings to service_role;
+
 -- Bật realtime để điện thoại và máy tính cập nhật tức thì
 alter table public.tx replica identity full;
 do $$ begin

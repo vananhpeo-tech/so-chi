@@ -1,0 +1,43 @@
+// Địa chỉ nhận thông báo VCB từ MacroDroid: POST /api/ingest?token=MÃ_CỦA_CHỊ
+// Nội dung gửi: JSON {"text":"..."} hoặc văn bản thuần.
+import {sb,askClaude,bodyText} from '../lib/server.js';
+import {parseVCB,isOTP,isVCB,catFor,vcbId,promptCat,CN} from '../lib/parse.js';
+
+export default async function handler(req,res){
+ if(req.method==='GET') return res.status(200).json({ok:true,hint:'Gửi POST kèm nội dung thông báo VCB.'});
+ if(req.method!=='POST') return res.status(405).json({error:'Chỉ nhận POST'});
+ try{
+  const token=String(req.query.token||req.headers['x-token']||'').trim();
+  if(token.length<20) return res.status(401).json({error:'Thiếu mã nhận'});
+  const st=await sb('settings?select=user_id&ingest_token=eq.'+encodeURIComponent(token));
+  if(!st||!st.length) return res.status(401).json({error:'Mã nhận không đúng'});
+  const uid=st[0].user_id;
+
+  const text=bodyText(req).slice(0,2000);
+  if(!text.trim()) return res.status(400).json({error:'Nội dung trống'});
+  if(isOTP(text)) return res.status(200).json({skipped:'otp'});
+  if(!isVCB(text)) return res.status(200).json({skipped:'not_vcb'});
+  const r=parseVCB(text);
+  if(!r) return res.status(200).json({skipped:'no_amount'});
+
+  const id=vcbId(r);
+  const same=await sb('tx?select=id&id=eq.'+encodeURIComponent(id));
+  if(same.length) return res.status(200).json({skipped:'duplicate'});
+
+  // Giao dịch đã ghi bằng ảnh chuyển khoản trong vòng 15 phút: chỉ bổ sung số dư, không ghi trùng
+  const near=await sb(`tx?select=id&user_id=eq.${uid}&amt=eq.${r.amt}&dir=eq.${r.dir}&src=eq.img&ts=gte.${r.ts-15*60e3}&ts=lte.${r.ts+15*60e3}&limit=1`);
+  if(near.length){
+   if(r.bal!=null) await sb('tx?id=eq.'+encodeURIComponent(near[0].id),{method:'PATCH',body:{bal:r.bal}});
+   return res.status(200).json({merged:near[0].id});
+  }
+
+  const rules={};for(const x of await sb('rules?select=key,cat&user_id=eq.'+uid))rules[x.key]=x.cat;
+  let cat=catFor(r.note,r.dir,rules);
+  if(!cat&&process.env.ANTHROPIC_API_KEY){try{const v=await askClaude(promptCat(r.note,r.amt,r.dir));if(v&&CN[v.cat])cat=v.cat}catch(e){}}
+  const tx={id,user_id:uid,amt:r.amt,dir:r.dir,cat:cat||(r.dir==='in'?'thu':'khac'),note:r.note,src:'vcb',ts:r.ts,bal:r.bal};
+  await sb('tx',{method:'POST',body:tx,headers:{Prefer:'resolution=ignore-duplicates,return=minimal'}});
+  return res.status(200).json({ok:true,amt:tx.amt,dir:tx.dir,cat:CN[tx.cat],note:tx.note});
+ }catch(e){
+  return res.status(500).json({error:String(e.message||e)});
+ }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "so-chi",
+  "private": true,
+  "type": "module",
+  "engines": {"node": ">=18"}
+}

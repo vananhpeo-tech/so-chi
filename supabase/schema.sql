@@ -24,8 +24,10 @@ create table if not exists public.rules (
 create table if not exists public.settings (
   user_id uuid primary key default auth.uid() references auth.users on delete cascade,
   budgets jsonb not null default '{}'::jsonb,
-  ingest_token text unique
+  ingest_token text unique,
+  last_ingest jsonb
 );
+alter table public.settings add column if not exists last_ingest jsonb;
 
 -- Mỗi người chỉ thấy và sửa được dữ liệu của chính mình
 alter table public.tx enable row level security;

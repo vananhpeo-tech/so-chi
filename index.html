@@ -204,6 +204,7 @@ details ol{padding-left:20px;margin:6px 0 14px}details li{margin:4px 0}
 </style>
 <div class="acts" style="margin:0"><button class="btn" id="csv"><i class="ti ti-copy"></i>Sao chép CSV tháng này</button><span class="src">Chỉ lưu 4 số cuối tài khoản. Tin có mã OTP luôn bị bỏ qua.</span></div>
 <details id="setbox"><summary><i class="ti ti-robot" style="margin-right:8px"></i>Tự động nhận thông báo VCB (MacroDroid)</summary>
+<p id="lastin" class="src" style="margin:8px 0 0;font-weight:700"></p>
 <p style="margin:4px 0 8px">Địa chỉ nhận riêng của chị. <b>Giữ bí mật</b>, ai có địa chỉ này đều ghi được giao dịch vào sổ.</p>
 <div class="acts" style="margin:0 0 12px"><input class="q" id="hook" readonly style="flex:1 1 260px;margin:0" aria-label="Địa chỉ nhận"><button class="btn" id="hookcp"><i class="ti ti-copy"></i>Sao chép</button><button class="btn" id="hooknew"><i class="ti ti-refresh"></i>Đổi mã</button></div>
 <ol>
@@ -475,6 +476,8 @@ if(SR){const b=$('#mic');b.hidden=false;b.addEventListener('click',()=>{
 /* ---------- Cài đặt: địa chỉ nhận MacroDroid, nhập CSV, đăng xuất ---------- */
 const hookUrl=()=>S.token?location.origin+'/api/ingest?token='+S.token:'';
 function showHook(){$('#hook').value=hookUrl()}
+const LI={ok:'đã ghi giao dịch',duplicate:'trùng giao dịch đã có, bỏ qua',merged:'gộp với ảnh chuyển khoản đã ghi',otp:'tin OTP, bỏ qua',not_vcb:'không phải tin VCB, bỏ qua',no_amount:'không thấy số tiền',empty:'nội dung trống (kiểm tra phần Body trong MacroDroid)'};
+function showLast(li){const el=$('#lastin');if(!li){el.textContent='Chưa nhận được tin nào từ MacroDroid.';return}const d=new Date(li.at);el.textContent='Lần nhận gần nhất: '+hm(li.at)+' '+dmy(li.at)+' · '+(LI[li.result]||li.result)+(li.preview?' · "'+li.preview+'"':'')}
 $('#hookcp').addEventListener('click',async()=>{try{await navigator.clipboard.writeText(hookUrl());toast('Đã sao chép địa chỉ nhận.')}catch(e){$('#hook').select()}});
 $('#hooknew').addEventListener('click',async()=>{const t=newToken();const {error}=await sbc.from('settings').upsert({user_id:uid,ingest_token:t});if(error){toast('Không đổi được mã.');return}S.token=t;showHook();toast('Đã đổi mã. Nhớ cập nhật lại URL trong MacroDroid.')});
 function csvRows(text){const rows=[];let row=[],f='',q=false;for(let i=0;i<text.length;i++){const c=text[i];if(q){if(c==='"'){if(text[i+1]==='"'){f+='"';i++}else q=false}else f+=c}else if(c==='"')q=true;else if(c===','){row.push(f);f=''}else if(c==='\n'||c==='\r'){if(c==='\r'&&text[i+1]==='\n')i++;row.push(f);rows.push(row);row=[];f=''}else f+=c}if(f||row.length){row.push(f);rows.push(row)}return rows.filter(r=>r.length>=4)}
@@ -504,19 +507,20 @@ async function start(session){
  const [tx,rl,st]=await Promise.all([
   sbc.from('tx').select('id,amt,dir,cat,note,src,ts,bal').order('ts',{ascending:false}).limit(5000),
   sbc.from('rules').select('key,cat'),
-  sbc.from('settings').select('budgets,ingest_token').maybeSingle()]);
+  sbc.from('settings').select('budgets,ingest_token,last_ingest').maybeSingle()]);
  if(tx.error){setStatus('off');toast('Không tải được dữ liệu: '+tx.error.message);return}
  S.tx=tx.data.map(norm);
  S.rules={};(rl.data||[]).forEach(r=>S.rules[r.key]=r.cat);
  if(st.data){S.cfg={budgets:st.data.budgets||{}};S.token=st.data.ingest_token||''}
- if(!S.token){const t=newToken();const {error}=await sbc.from('settings').upsert({user_id:uid,ingest_token:t,budgets:S.cfg.budgets||{}});if(!error)S.token=t}
+ showLast(st.data&&st.data.last_ingest);
+ if(!S.token&&!st.error){const t=newToken();const {error}=await sbc.from('settings').upsert({user_id:uid,ingest_token:t,budgets:S.cfg.budgets||{}});if(!error)S.token=t}
  showHook();render();takeShared();
  chan=sbc.channel('so-chi-'+uid)
   .on('postgres_changes',{event:'*',schema:'public',table:'tx',filter:'user_id=eq.'+uid},p=>{
     if(p.eventType==='DELETE'){S.tx=S.tx.filter(x=>x.id!==(p.old&&p.old.id))}
     else{const n=p.new;const isNew=!S.tx.some(x=>x.id===n.id);upsertLocal(n);if(isNew&&n.src==='vcb'){last={...norm(n),ai:0};lastN=1;toast('VCB vừa báo: '+(n.dir==='in'?'+':'−')+fmt(n.amt)+' đ · '+CN[n.cat])}}
     render()})
-  .on('postgres_changes',{event:'*',schema:'public',table:'settings',filter:'user_id=eq.'+uid},p=>{if(p.new){S.cfg={budgets:p.new.budgets||{}};if(p.new.ingest_token){S.token=p.new.ingest_token;showHook()}render()}})
+  .on('postgres_changes',{event:'*',schema:'public',table:'settings',filter:'user_id=eq.'+uid},p=>{if(p.new){S.cfg={budgets:p.new.budgets||{}};showLast(p.new.last_ingest);if(p.new.ingest_token){S.token=p.new.ingest_token;showHook()}render()}})
   .subscribe(s=>setStatus(s==='SUBSCRIBED'?'live':s==='CLOSED'||s==='CHANNEL_ERROR'||s==='TIMED_OUT'?'off':'sync'));
 }
 $('#lform').addEventListener('submit',async e=>{e.preventDefault();$('#lmsg').textContent='Đang đăng nhập…';

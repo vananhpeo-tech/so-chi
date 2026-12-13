@@ -10,6 +10,7 @@ create table if not exists public.tx (
   src text,
   ts bigint not null,
   bal bigint,
+  bank_note text,
   created_at timestamptz not null default now()
 );
 create index if not exists tx_user_ts on public.tx (user_id, ts desc);

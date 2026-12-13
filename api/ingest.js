@@ -36,7 +36,7 @@ export default async function handler(req,res){
   const rules={};for(const x of await sb('rules?select=key,cat&user_id=eq.'+uid))rules[x.key]=x.cat;
   let cat=catFor(r.note,r.dir,rules);
   if(!cat&&process.env.ANTHROPIC_API_KEY){try{const v=await askClaude(promptCat(r.note,r.amt,r.dir));if(v&&CN[v.cat])cat=v.cat}catch(e){}}
-  const tx={id,user_id:uid,amt:r.amt,dir:r.dir,cat:cat||(r.dir==='in'?'thu':'khac'),note:r.note,src:'vcb',ts:r.ts,bal:r.bal};
+  const tx={id,user_id:uid,amt:r.amt,dir:r.dir,cat:cat||(r.dir==='in'?'thu':'khac'),note:r.note,bank_note:r.note,src:'vcb',ts:r.ts,bal:r.bal};
   await sb('tx',{method:'POST',body:tx,headers:{Prefer:'resolution=ignore-duplicates,return=minimal'}});
   await note('ok',{amt:tx.amt,dir:tx.dir});
   return res.status(200).json({ok:true,amt:tx.amt,dir:tx.dir,cat:CN[tx.cat],note:tx.note});

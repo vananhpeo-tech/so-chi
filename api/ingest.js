@@ -1,7 +1,7 @@
 // Địa chỉ nhận thông báo VCB từ MacroDroid: POST /api/ingest?token=MÃ_CỦA_CHỊ
 // Nội dung gửi: JSON {"text":"..."} hoặc văn bản thuần.
 import {sb,askClaude,bodyText} from '../lib/server.js';
-import {parseVCB,isOTP,isVCB,catFor,vcbId,promptCat,CN,mask} from '../lib/parse.js';
+import {parseVCB,isOTP,isVCB,catFor,vcbId,promptCat,mask,effectiveCats,nameRules} from '../lib/parse.js';
 
 export default async function handler(req,res){
  if(req.method==='GET') return res.status(200).json({ok:true,hint:'Gửi POST kèm nội dung thông báo VCB.'});
@@ -9,7 +9,7 @@ export default async function handler(req,res){
  try{
   const token=String(req.query.token||req.headers['x-token']||'').trim();
   if(token.length<20) return res.status(401).json({error:'Thiếu mã nhận'});
-  const st=await sb('settings?select=user_id&ingest_token=eq.'+encodeURIComponent(token));
+  const st=await sb('settings?select=user_id,cats&ingest_token=eq.'+encodeURIComponent(token));
   if(!st||!st.length) return res.status(401).json({error:'Mã nhận không đúng'});
   const uid=st[0].user_id;
   // Ghi lại lần nhận gần nhất để dò lỗi (chỉ lưu 80 ký tự đầu, đã che số tài khoản)
@@ -33,13 +33,14 @@ export default async function handler(req,res){
    await note('merged');return res.status(200).json({merged:near[0].id});
   }
 
-  const rules={};for(const x of await sb('rules?select=key,cat&user_id=eq.'+uid))rules[x.key]=x.cat;
+  const cats=effectiveCats(st[0].cats),ids=cats.filter(c=>!c.hidden).map(c=>c.id),CNx=Object.fromEntries(cats.map(c=>[c.id,c.name]));
+  const rules={...nameRules(cats)};for(const x of await sb('rules?select=key,cat&user_id=eq.'+uid))rules[x.key]=x.cat;
   let cat=catFor(r.note,r.dir,rules);
-  if(!cat&&process.env.ANTHROPIC_API_KEY){try{const v=await askClaude(promptCat(r.note,r.amt,r.dir));if(v&&CN[v.cat])cat=v.cat}catch(e){}}
+  if(!cat&&process.env.ANTHROPIC_API_KEY){try{const v=await askClaude(promptCat(r.note,r.amt,r.dir,cats));if(v&&ids.includes(v.cat))cat=v.cat}catch(e){}}
   const tx={id,user_id:uid,amt:r.amt,dir:r.dir,cat:cat||(r.dir==='in'?'thu':'khac'),note:r.note,bank_note:r.note,src:'vcb',ts:r.ts,bal:r.bal};
   await sb('tx',{method:'POST',body:tx,headers:{Prefer:'resolution=ignore-duplicates,return=minimal'}});
   await note('ok',{amt:tx.amt,dir:tx.dir});
-  return res.status(200).json({ok:true,amt:tx.amt,dir:tx.dir,cat:CN[tx.cat],note:tx.note});
+  return res.status(200).json({ok:true,amt:tx.amt,dir:tx.dir,cat:CNx[tx.cat]||tx.cat,note:tx.note});
  }catch(e){
   return res.status(500).json({error:String(e.message||e)});
  }

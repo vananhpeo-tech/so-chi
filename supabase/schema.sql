@@ -26,6 +26,7 @@ create table if not exists public.settings (
   user_id uuid primary key default auth.uid() references auth.users on delete cascade,
   budgets jsonb not null default '{}'::jsonb,
   ingest_token text unique,
+  cats jsonb,
   last_ingest jsonb
 );
 alter table public.settings add column if not exists last_ingest jsonb;
@@ -52,3 +53,4 @@ do $$ begin
   begin alter publication supabase_realtime add table public.tx; exception when duplicate_object then null; end;
   begin alter publication supabase_realtime add table public.settings; exception when duplicate_object then null; end;
 end $$;
+alter table public.settings add column if not exists cats jsonb;

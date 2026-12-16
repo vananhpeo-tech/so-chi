@@ -391,15 +391,19 @@ async function api(body){
  const r=await fetch('/api/ai',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+(session&&session.access_token)},body:JSON.stringify(body)});
  const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||'Lỗi AI');return j;
 }
-async function shrink(file){
- const bmp=await createImageBitmap(file);const k=Math.min(1,1600/Math.max(bmp.width,bmp.height));
- const c=document.createElement('canvas');c.width=Math.round(bmp.width*k);c.height=Math.round(bmp.height*k);
- c.getContext('2d').drawImage(bmp,0,0,c.width,c.height);return c.toDataURL('image/jpeg',.85);
+// Chuẩn bị ảnh gửi AI: giữ đủ nét để đọc chữ nhỏ; ảnh chụp màn hình dài được cắt làm 2 phần chồng lên nhau
+async function prepImages(file){
+ const bmp=await createImageBitmap(file);const W=bmp.width,H=bmp.height;
+ const cut=(sx,sy,sw,sh,maxL)=>{const k=Math.min(1,maxL/Math.max(sw,sh));const c=document.createElement('canvas');c.width=Math.round(sw*k);c.height=Math.round(sh*k);const g=c.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,c.width,c.height);g.drawImage(bmp,sx,sy,sw,sh,0,0,c.width,c.height);return c.toDataURL('image/jpeg',.92)};
+ if(H>W*1.6){const h=Math.round(H*0.56);return [cut(0,0,W,h,1568),cut(0,H-h,W,h,1568)]}
+ return [cut(0,0,W,H,1568)];
 }
+let aiReason='';
 async function aiParse(text,file){
- if(!AI) return null;
- try{const j=await api(file?{mode:'parse',image:await shrink(file),cats:S.catsRaw}:{mode:'parse',text,cats:S.catsRaw});return j.tx||null}
- catch(e){toast('AI chưa đọc được: '+e.message);return null}
+ if(!AI) return null;aiReason='';
+ let images=null;if(file){try{images=await prepImages(file)}catch(e){aiReason='điện thoại không mở được định dạng ảnh này (ví dụ HEIC). Chị chụp màn hình lại hoặc chọn ảnh JPG/PNG';return null}}
+ try{const j=await api(file?{mode:'parse',images,cats:S.catsRaw}:{mode:'parse',text,cats:S.catsRaw});if(!j.tx)aiReason=j.reason||'';return j.tx||null}
+ catch(e){aiReason='lỗi máy chủ AI ('+String(e.message||e).slice(0,120)+')';return null}
 }
 async function aiCat(tx){
  try{const j=await api({mode:'cat',note:tx.note,amt:tx.amt,dir:tx.dir,cats:S.catsRaw});if(j.cat&&CN[j.cat]&&j.cat!==tx.cat)await store.upd(tx.id,{cat:j.cat})}catch(e){}
@@ -549,7 +553,7 @@ ta.addEventListener('keydown',e=>{if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)){e.
 ta.addEventListener('input',()=>msg(''));
 async function readImages(files){
  if(!AI){msg('Tính năng đọc ảnh chưa bật: cần gắn khóa AI (ANTHROPIC_API_KEY) trên Vercel.');return}
- let n=0;for(const f of files){if(!/^image\//.test(f.type))continue;msg('Đang đọc ảnh…');const r=await aiParse('',f);if(r&&await commit(r))n++;else if(!r)toast('Không đọc được số tiền trong ảnh.')}
+ let n=0;for(const f of files){if(!/^image\//.test(f.type))continue;msg('Đang đọc ảnh… (khoảng 5–15 giây)');const r=await aiParse('',f);if(r&&await commit(r))n++;else if(!r)toast('Chưa đọc được ảnh'+(aiReason?': '+aiReason:'.')+' Chị thử ảnh rõ hơn, hoặc gõ số tiền vào ô Ghi.')}
  lastN=n;if($('#msg').textContent.startsWith('Đang'))msg('');if(n)showResult();
 }
 $('#pick').addEventListener('click',()=>$('#file').click());

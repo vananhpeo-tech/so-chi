@@ -149,9 +149,22 @@ textarea{width:100%;min-height:96px;border:2px dashed var(--pig);border-radius:2
 .rh{display:flex;flex-wrap:wrap;gap:4px 14px;align-items:baseline}.rh b{font:700 26px 'Baloo 2',sans-serif}
 .amt.in{color:var(--in)}.src{font-size:13px;color:var(--mut)}
 .listen{border-color:var(--acc);color:var(--acc-ink)}
+.tray{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}.tray:empty{display:none}
+.thumb{position:relative;width:92px;height:122px;border-radius:14px;overflow:hidden;border:2px solid var(--line);background:var(--bg);flex:none}
+.thumb img{width:100%;height:100%;object-fit:cover;display:block}
+.thumb .st{position:absolute;left:0;right:0;bottom:0;padding:4px 6px;font-size:12px;font-weight:700;line-height:1.25;color:#fff;background:rgba(67,48,63,.85);text-align:center}
+.thumb.ok{border-color:var(--in)}.thumb.ok .st{background:var(--in)}
+.thumb.err{border-color:var(--acc)}.thumb.err .st{background:var(--acc-ink)}
+.thumb.ask{border-color:#e8b43a}.thumb.ask .st{background:#9a6a00}
+.thumb .x{position:absolute;top:4px;right:4px;width:26px;height:26px;border-radius:50%;border:0;background:rgba(0,0,0,.55);color:#fff;font-size:14px;cursor:pointer;display:grid;place-items:center}
+.thumb.reading .st::before{content:"";display:inline-block;width:9px;height:9px;margin-right:5px;border-radius:50%;border:2px solid #fff;border-right-color:transparent;animation:spin .8s linear infinite;vertical-align:-1px}
+@keyframes spin{to{transform:rotate(360deg)}}
+.pl{display:grid;grid-template-columns:28px minmax(0,1fr) auto;gap:8px;align-items:center;padding:6px 0;border-bottom:1px dotted var(--line)}
+.pl input{width:20px;height:20px}
 </style>
 <h2><span class="ib" style="background:var(--soft);color:var(--pig3)"><i class="ti ti-pencil-heart"></i></span>Ghi chi tiêu</h2>
 <textarea id="ta" placeholder="Dán thông báo VCB hoặc ảnh đã copy (Ctrl+V), hoặc gõ: phở 50k · đổ xăng 80k hôm qua · lương +25tr. Mỗi khoản một dòng."></textarea>
+<div class="tray" id="tray" aria-live="polite"></div>
 <div class="acts">
  <button class="btn pri" id="go"><i class="ti ti-check"></i><span>Ghi</span></button>
  <button class="btn" id="pick"><i class="ti ti-photo"></i>Ảnh chuyển khoản</button>
@@ -402,7 +415,7 @@ let aiReason='';
 async function aiParse(text,file){
  if(!AI) return null;aiReason='';
  let images=null;if(file){try{images=await prepImages(file)}catch(e){aiReason='điện thoại không mở được định dạng ảnh này (ví dụ HEIC). Chị chụp màn hình lại hoặc chọn ảnh JPG/PNG';return null}}
- try{const j=await api(file?{mode:'parse',images,cats:S.catsRaw}:{mode:'parse',text,cats:S.catsRaw});if(!j.tx)aiReason=j.reason||'';return j.tx||null}
+ try{const j=await api(file?{mode:'parse',images,cats:S.catsRaw}:{mode:'parse',text,cats:S.catsRaw});if(!j.tx)aiReason=j.reason||'';if(file)return (j.txs&&j.txs.length?j.txs:j.tx?[j.tx]:null);return j.tx||null}
  catch(e){aiReason='lỗi máy chủ AI ('+String(e.message||e).slice(0,120)+')';return null}
 }
 async function aiCat(tx){
@@ -453,6 +466,7 @@ async function submit(){
 function chips(cur,dir){return CATS.filter(c=>dir==='in'?[...INCOME,'noibo','khac'].includes(c[0]):!INCOME.includes(c[0])).map(c=>`<button class="chip${c[0]===cur?' on':''}" data-c="${c[0]}"><i class="ti ti-${IC[c[0]][0]}" aria-hidden="true"></i>${esc(c[1])}</button>`).join('')}
 let lastShown=null;function dropCoin(){const c=$('#coin'),p=$('#pig');c.classList.remove('drop');p.classList.remove('bounce');void c.getBoundingClientRect();c.classList.add('drop');p.classList.add('bounce')}
 function showResult(){
+ if(pickQ)return;
  const el=$('#res');
  if(dupQ){const{r,dup}=dupQ;el.innerHTML=`<div class="rh"><b class="num">${fmt(r.amt)} đ</b><span>Có vẻ trùng với giao dịch đã ghi lúc ${hm(dup.ts)} ${dmy(dup.ts)} (${esc(SRC[dup.src]||'')}: ${esc(dup.note)}).</span></div><div class="acts"><button class="btn pri" data-act="force">Vẫn ghi</button><button class="btn" data-act="skip">Bỏ qua</button></div>`;return}
  if(!last){el.innerHTML='';return}
@@ -551,11 +565,52 @@ $('#samples').addEventListener('click',e=>{const b=e.target.closest('[data-s]');
 $('#go').addEventListener('click',submit);
 ta.addEventListener('keydown',e=>{if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)){e.preventDefault();submit()}});
 ta.addEventListener('input',()=>msg(''));
+// Khu xem trước ảnh: hiện ảnh vừa dán/chọn kèm trạng thái đọc
+let thumbSeq=0;
+function addThumb(file){
+ const id='th'+(++thumbSeq),url=URL.createObjectURL(file),tray=$('#tray');
+ tray.insertAdjacentHTML('afterbegin',`<div class="thumb reading" id="${id}"><img alt="Ảnh vừa thêm" src="${url}"><button class="x" type="button" aria-label="Bỏ ảnh">✕</button><div class="st">Đang đọc…</div></div>`);
+ const el=$('#'+id);el.querySelector('.x').onclick=()=>{URL.revokeObjectURL(url);el.remove()};
+ while(tray.children.length>8)tray.lastElementChild.remove();
+ return el;
+}
+function setThumb(el,cls,text,title){el.classList.remove('reading','ok','err','ask');el.classList.add(cls);el.querySelector('.st').textContent=text;if(title)el.title=title}
+let pickQ=null;
+function showPick(list,el){
+ pickQ={list,el};const tot=sum(list.filter(t=>t.dir==='out'))-sum(list.filter(t=>t.dir==='in'));
+ $('#res').innerHTML=`<div class="rh"><b>Ảnh có ${list.length} khoản</b><span class="src">Chọn cách ghi bên dưới</span></div>
+ <div style="margin:8px 0">${list.map((t,i)=>`<label class="pl"><input type="checkbox" data-pi="${i}" checked><span><span class="nt">${esc(t.note)}</span><br><span class="tm">${esc(CN[t.cat]||'')}${t.ts?' · '+dmy(t.ts):''}</span></span><b class="num amt ${t.dir==='in'?'in':''}">${t.dir==='in'?'+':'−'}${fmt(t.amt)}</b></label>`).join('')}</div>
+ <div class="acts"><button class="btn pri" data-pk="each"><i class="ti ti-list-check"></i>Ghi từng khoản</button><button class="btn" data-pk="sum"><i class="ti ti-sum"></i>Gộp 1 khoản · <span id="pkSum" class="num">${fmt(Math.abs(tot))}</span> đ</button><button class="btn" data-pk="cancel">Huỷ</button></div>`;
+}
+$('#res').addEventListener('change',e=>{if(!pickQ||!e.target.matches('[data-pi]'))return;const sel=[...document.querySelectorAll('[data-pi]:checked')].map(c=>pickQ.list[+c.dataset.pi]);const s2=$('#pkSum');if(s2)s2.textContent=fmt(Math.abs(sum(sel.filter(t=>t.dir==='out'))-sum(sel.filter(t=>t.dir==='in'))))});
+$('#res').addEventListener('click',async e=>{
+ const b=e.target.closest('[data-pk]');if(!b||!pickQ)return;const {list,el}=pickQ;
+ const sel=[...document.querySelectorAll('[data-pi]:checked')].map(c=>list[+c.dataset.pi]);
+ if(b.dataset.pk==='cancel'||!sel.length){pickQ=null;$('#res').innerHTML='';if(el)setThumb(el,'err','Đã huỷ');return}
+ pickQ=null;let n=0;
+ if(b.dataset.pk==='each'){for(const r of sel)if(await commit({...r},true))n++}
+ else{const out=sum(sel.filter(t=>t.dir==='out')),inn=sum(sel.filter(t=>t.dir==='in')),dir=out>=inn?'out':'in';
+  const cnt={};sel.forEach(t=>cnt[t.cat]=(cnt[t.cat]||0)+t.amt);const cat=Object.keys(cnt).sort((a,c)=>cnt[c]-cnt[a])[0];
+  const note=('Gộp '+sel.length+' khoản: '+sel.map(t=>t.note).join(', ')).slice(0,80);
+  if(await commit({amt:Math.abs(out-inn),dir,ts:Math.max(...sel.map(t=>t.ts)),note,cat,src:'img'},true))n=1}
+ lastN=n;if(el)setThumb(el,n?'ok':'err',n?'✓ Đã ghi '+n+' khoản':'Chưa ghi');if(n)showResult();
+});
 async function readImages(files){
  if(!AI){msg('Tính năng đọc ảnh chưa bật: cần gắn khóa AI (ANTHROPIC_API_KEY) trên Vercel.');return}
- let n=0;for(const f of files){if(!/^image\//.test(f.type))continue;msg('Đang đọc ảnh… (khoảng 5–15 giây)');const r=await aiParse('',f);if(r&&await commit(r))n++;else if(!r)toast('Chưa đọc được ảnh'+(aiReason?': '+aiReason:'.')+' Chị thử ảnh rõ hơn, hoặc gõ số tiền vào ô Ghi.')}
- lastN=n;if($('#msg').textContent.startsWith('Đang'))msg('');if(n)showResult();
+ const imgs=files.filter(f=>/^image\//.test(f.type)||!f.type);if(!imgs.length)return;
+ const els=imgs.map(addThumb);msg('');
+ let n=0;
+ for(let i=0;i<imgs.length;i++){
+  const el=els[i];if(!el.isConnected)continue;
+  const r=await aiParse('',imgs[i]);
+  if(!r){setThumb(el,'err','✗ Chưa đọc được',aiReason);toast('Chưa đọc được ảnh'+(aiReason?': '+aiReason:'.')+' Chị gõ số tiền vào ô Ghi nếu cần.');continue}
+  if(r.length>1){setThumb(el,'ask','Có '+r.length+' khoản · chọn bên dưới');showPick(r,el);continue}
+  const t=await commit(r[0]);
+  if(t){n++;setThumb(el,'ok','✓ '+(t.dir==='in'?'+':'−')+fmt(t.amt))}else setThumb(el,dupQ?'ask':'err',dupQ?'Có thể trùng · xem bên dưới':'Chưa ghi');
+ }
+ lastN=n;if(n)showResult();
 }
+
 $('#pick').addEventListener('click',()=>$('#file').click());
 $('#file').addEventListener('change',async e=>{const f=[...e.target.files];e.target.value='';await readImages(f)});
 // Dán ảnh: Ctrl+V ở bất kỳ đâu trên trang, hoặc nút "Dán ảnh đã copy"

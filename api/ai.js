@@ -2,15 +2,18 @@
 import {userFrom,askClaude,askTool,vnToday} from '../lib/server.js';
 import {promptParse,promptCat,fromAI,effectiveCats} from '../lib/parse.js';
 
-const TOOL={name:'ghi_giao_dich',description:'Ghi lại một giao dịch đọc được từ ảnh hoặc tin nhắn.',input_schema:{type:'object',properties:{
- amount:{type:'integer',description:'Số tiền của giao dịch, đơn vị VND, số nguyên dương, KHÔNG có dấu chấm/phẩy. Ví dụ 2.250.000 đ → 2250000. Không lấy số dư tài khoản, không lấy phí.'},
- dir:{type:'string',enum:['out','in'],description:'out = tiền ra (chuyển đi, thanh toán), in = tiền vào (nhận tiền)'},
- note:{type:'string',description:'Nội dung chuyển khoản hoặc tên người nhận / cửa hàng, tối đa 60 ký tự, không ghi số tài khoản'},
- date:{type:'string',description:'Ngày giao dịch dạng YYYY-MM-DD, để trống nếu không thấy'},
- time:{type:'string',description:'Giờ giao dịch dạng HH:MM, để trống nếu không thấy'},
- cat:{type:'string',description:'id danh mục phù hợp nhất'},
- ly_do:{type:'string',description:'Chỉ điền khi KHÔNG đọc được số tiền: giải thích ngắn bằng tiếng Việt vì sao'}},
- required:['amount','dir','note','cat']}};
+const ITEM={type:'object',properties:{
+ amount:{type:'integer',description:'Số tiền VND, số nguyên dương, KHÔNG có dấu chấm/phẩy. Ví dụ 2.250.000 đ → 2250000. Không lấy số dư tài khoản, không lấy phí vận chuyển riêng nếu đã có tổng.'},
+ dir:{type:'string',enum:['out','in'],description:'out = tiền ra (chuyển đi, mua, thanh toán), in = tiền vào (nhận tiền, hoàn tiền)'},
+ note:{type:'string',description:'Nội dung chuyển khoản, tên sản phẩm hoặc tên người nhận / cửa hàng, tối đa 60 ký tự, không ghi số tài khoản'},
+ date:{type:'string',description:'Ngày giao dịch YYYY-MM-DD, để trống nếu không thấy'},
+ time:{type:'string',description:'Giờ HH:MM, để trống nếu không thấy'},
+ cat:{type:'string',description:'id danh mục phù hợp nhất'}},required:['amount','dir','note','cat']};
+const TOOL={name:'ghi_giao_dich',description:'Ghi lại các giao dịch đọc được từ ảnh hoặc tin nhắn.',input_schema:{type:'object',properties:{
+ loai:{type:'string',enum:['mot_giao_dich','danh_sach'],description:'mot_giao_dich: ảnh là MỘT giao dịch (biên lai chuyển khoản, một hoá đơn có tổng tiền). danh_sach: ảnh có NHIỀU khoản riêng lẻ (lịch sử đơn hàng, sao kê nhiều dòng, danh sách sản phẩm không có tổng chung).'},
+ giao_dich:{type:'array',items:ITEM,description:'mot_giao_dich: đúng 1 phần tử (dùng số TỔNG nếu hoá đơn có tổng). danh_sach: mỗi khoản một phần tử, theo thứ tự trong ảnh, tối đa 30.'},
+ ly_do:{type:'string',description:'Chỉ điền khi KHÔNG đọc được số tiền nào: giải thích ngắn bằng tiếng Việt vì sao'}},
+ required:['loai','giao_dich']}};
 
 export default async function handler(req,res){
  if(req.method!=='POST') return res.status(405).json({error:'Chỉ nhận POST'});
@@ -26,16 +29,20 @@ export default async function handler(req,res){
   const imgs=(Array.isArray(b.images)?b.images:b.image?[b.image]:[]).slice(0,3);
   let prompt=promptParse(imgs.length>0,String(b.text||'').slice(0,1000),vnToday(),cats);
   if(imgs.length>1)prompt='Các ảnh đính kèm là các phần (từ trên xuống dưới) của CÙNG MỘT ảnh chụp màn hình, đọc gộp lại như một giao dịch.\n'+prompt;
-  prompt+='\nGọi công cụ ghi_giao_dich. Nếu ảnh có nhiều số tiền, chọn số tiền của giao dịch (thường in to nhất, có dấu - hoặc +), không chọn số dư hay phí. Nếu thật sự không có số tiền, đặt amount = 0 và ghi ly_do.';
+  prompt+='\nGọi công cụ ghi_giao_dich. Ảnh biên lai/biến động số dư → 1 giao dịch với số tiền chính (thường in to nhất, có dấu - hoặc +), không lấy số dư hay phí. Hoá đơn có dòng TỔNG → 1 giao dịch theo tổng. Ảnh có nhiều đơn hàng/món/dòng giao dịch riêng mà không có tổng chung → loai = danh_sach, liệt kê từng khoản. Bỏ qua giá gốc bị gạch ngang, chỉ lấy giá thực trả.';
   // Ảnh dùng model mạnh hơn để đọc chữ nhỏ; lỗi thì thử lại bằng model nhẹ
   const models=imgs.length?[process.env.AI_IMAGE_MODEL||'claude-sonnet-5-5',process.env.AI_MODEL||'claude-haiku-5-5']:[process.env.AI_MODEL||'claude-haiku-5-5'];
   let v=null,lastErr=null;
   for(const m of models){
-   try{v=await askTool(prompt,imgs,TOOL,m);const tx=fromAI(v,imgs.length?'img':'text',ids);if(tx)return res.status(200).json({tx,model:m});}
-   catch(e){lastErr=e}
+   try{
+    v=await askTool(prompt,imgs,TOOL,m);
+    const list=(Array.isArray(v&&v.giao_dich)?v.giao_dich:v&&v.amount!=null?[v]:[]).slice(0,30);
+    const txs=list.map(x=>fromAI(x,imgs.length?'img':'text',ids)).filter(Boolean);
+    if(txs.length)return res.status(200).json({txs,tx:txs[0],kind:txs.length>1?'list':'single',model:m});
+   }catch(e){lastErr=e}
   }
   if(!v&&lastErr)throw lastErr;
-  return res.status(200).json({tx:null,reason:(v&&v.ly_do)||'AI không tìm thấy số tiền trong ảnh.'});
+  return res.status(200).json({tx:null,txs:[],reason:(v&&v.ly_do)||'AI không tìm thấy số tiền trong ảnh.'});
  }catch(e){
   return res.status(500).json({error:String(e.message||e)});
  }

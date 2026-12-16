@@ -54,3 +54,4 @@ do $$ begin
   begin alter publication supabase_realtime add table public.settings; exception when duplicate_object then null; end;
 end $$;
 alter table public.settings add column if not exists cats jsonb;
+alter table public.settings add column if not exists last_ai jsonb;

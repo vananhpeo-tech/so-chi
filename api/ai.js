@@ -1,5 +1,5 @@
 // AI đọc ảnh chuyển khoản / tin nhắn và phân loại. Chỉ người đã đăng nhập mới gọi được.
-import {userFrom,askClaude,askTool,vnToday} from '../lib/server.js';
+import {userFrom,askClaude,askTool,vnToday,sb} from '../lib/server.js';
 import {promptParse,promptCat,fromAI,effectiveCats} from '../lib/parse.js';
 
 const ITEM={type:'object',properties:{
@@ -14,6 +14,17 @@ const TOOL={name:'ghi_giao_dich',description:'Ghi lại các giao dịch đọc 
  giao_dich:{type:'array',items:ITEM,description:'mot_giao_dich: đúng 1 phần tử (dùng số TỔNG nếu hoá đơn có tổng). danh_sach: mỗi khoản một phần tử, theo thứ tự trong ảnh, tối đa 30.'},
  ly_do:{type:'string',description:'Chỉ điền khi KHÔNG đọc được số tiền nào: giải thích ngắn bằng tiếng Việt vì sao'}},
  required:['loai','giao_dich']}};
+
+
+// AI đôi khi trả danh sách dưới dạng chuỗi JSON, hoặc dùng tên trường khác → chuẩn hoá
+const parseMaybe=x=>{if(typeof x!=='string')return x;try{return JSON.parse(x)}catch(e){return x}};
+function listOf(v){
+ v=parseMaybe(v);if(!v)return [];if(Array.isArray(v))return v;
+ for(const k of ['giao_dich','items','transactions','danh_sach','list']){const a=parseMaybe(v[k]);if(Array.isArray(a))return a;if(a&&typeof a==='object')return [a]}
+ return v.amount!=null||v.so_tien!=null?[v]:[];
+}
+function norm(x){x=parseMaybe(x)||{};return {amount:x.amount??x.so_tien??x.price??x.gia??x.tien,dir:x.dir??x.chieu??'out',note:x.note??x.noi_dung??x.name??x.ten??'',date:x.date??x.ngay??'',time:x.time??x.gio??'',cat:x.cat??x.danh_muc??''}}
+async function logAI(uid,info){try{await sb('settings?user_id=eq.'+uid,{method:'PATCH',body:{last_ai:{at:Date.now(),...info}},headers:{Prefer:'return=minimal'}})}catch(e){}}
 
 export default async function handler(req,res){
  if(req.method!=='POST') return res.status(405).json({error:'Chỉ nhận POST'});
@@ -36,10 +47,10 @@ export default async function handler(req,res){
   for(const m of models){
    try{
     v=await askTool(prompt,imgs,TOOL,m);
-    const list=(Array.isArray(v&&v.giao_dich)?v.giao_dich:v&&v.amount!=null?[v]:[]).slice(0,30);
-    const txs=list.map(x=>fromAI(x,imgs.length?'img':'text',ids)).filter(Boolean);
+    const txs=listOf(v).slice(0,30).map(x=>fromAI(norm(x),imgs.length?'img':'text',ids)).filter(Boolean);
+    await logAI(user.id,{model:m,n:txs.length,raw:JSON.stringify(v).slice(0,1500)});
     if(txs.length)return res.status(200).json({txs,tx:txs[0],kind:txs.length>1?'list':'single',model:m});
-   }catch(e){lastErr=e}
+   }catch(e){lastErr=e;await logAI(user.id,{model:m,error:String(e.message||e).slice(0,500)})}
   }
   if(!v&&lastErr)throw lastErr;
   return res.status(200).json({tx:null,txs:[],reason:(v&&v.ly_do)||'AI không tìm thấy số tiền trong ảnh.'});

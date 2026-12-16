@@ -55,3 +55,6 @@ do $$ begin
 end $$;
 alter table public.settings add column if not exists cats jsonb;
 alter table public.settings add column if not exists last_ai jsonb;
+alter table public.tx add column if not exists acct text;
+alter table public.settings add column if not exists accts jsonb;
+alter table public.settings add column if not exists ingest_log jsonb;

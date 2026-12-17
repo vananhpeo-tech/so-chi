@@ -927,7 +927,7 @@ function renderAccts(){
 }
 $('#acm').addEventListener('change',async e=>{const i=e.target.closest('[data-an]');if(!i)return;const k=i.closest('[data-ak]').dataset.ak,v=i.value.trim().slice(0,30);S.accts={...S.accts};if(v)S.accts[k]=v;else delete S.accts[k];
  const {error}=await sbc.from('settings').upsert({user_id:uid,accts:S.accts});if(error){toast('Không lưu được tên tài khoản.');return}render();renderAccts();toast('Đã lưu tên tài khoản.')});
-const LOGT={ok:'✓ đã ghi',duplicate:'trùng, bỏ qua',merged:'gộp với ảnh',otp:'OTP, bỏ qua',not_vcb:'không phải tin giao dịch',no_amount:'✗ không đọc được số tiền',empty:'nội dung trống'};
+const LOGT={voided:'↩ huỷ GD, đã gạch khoản gốc',void_nomatch:'huỷ GD, không tìm thấy khoản gốc',ok:'✓ đã ghi',duplicate:'trùng, bỏ qua',merged:'gộp với ảnh',otp:'OTP, bỏ qua',not_vcb:'không phải tin giao dịch',no_amount:'✗ không đọc được số tiền',empty:'nội dung trống'};
 function showLog(){const el=$('#ilog');if(!el)return;el.innerHTML=(S.ilog||[]).length?S.ilog.map(e=>`<div style="padding:5px 0;border-bottom:1px dotted var(--line)"><b class="num">${hm(e.at)} ${dmy(e.at)}</b> · ${esc(LOGT[e.result]||e.result)}${e.via==='ai'?' (AI đọc)':''}<br>${esc(e.preview||'')}</div>`).join(''):'Chưa có tin nào.'}
 
 /* ---------- Đăng nhập & khởi động ---------- */

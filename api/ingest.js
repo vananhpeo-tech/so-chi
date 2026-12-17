@@ -1,7 +1,7 @@
 // Địa chỉ nhận thông báo VCB / thẻ từ MacroDroid: POST /api/ingest?token=MÃ_CỦA_CHỊ
 // Nội dung gửi: JSON {"text":"..."} hoặc văn bản thuần.
 import {sb,askClaude,askTool,bodyText,vnToday} from '../lib/server.js';
-import {parseVCB,isOTP,isVCB,hasMoney,acctOf,catFor,vcbId,promptCat,promptParse,fromAI,mask,effectiveCats,nameRules} from '../lib/parse.js';
+import {strip,parseVCB,isOTP,isVCB,hasMoney,acctOf,catFor,vcbId,promptCat,promptParse,fromAI,mask,effectiveCats,nameRules} from '../lib/parse.js';
 import {TOOL,listOf,norm} from '../lib/aitool.js';
 
 export default async function handler(req,res){
@@ -31,6 +31,13 @@ export default async function handler(req,res){
   if(!r){await note(isVCB(text)||hasMoney(text)?'no_amount':'not_vcb');return res.status(200).json({skipped:'no_amount'})}
   if(!r.acct)r.acct=acctOf(text);
 
+  // Thông báo huỷ giao dịch thẻ: đánh dấu khoản chi gốc là đã huỷ (không tính vào chi tiêu), không ghi thêm
+  if(/\bhuy (gd|giao dich)\b/.test(strip(text))){
+   const q=`tx?select=id,note&user_id=eq.${uid}&amt=eq.${r.amt}&dir=eq.out&ts=gte.${Date.now()-4*864e5}${r.acct?'&acct=eq.'+encodeURIComponent(r.acct):''}&cat=neq.noibo&order=ts.desc&limit=1`;
+   const o=await sb(q);
+   if(o.length){await sb('tx?id=eq.'+encodeURIComponent(o[0].id),{method:'PATCH',body:{cat:'noibo',note:('[Đã huỷ] '+o[0].note).slice(0,80)}});await note('voided');return res.status(200).json({voided:o[0].id})}
+   await note('void_nomatch');return res.status(200).json({skipped:'void_nomatch'});
+  }
   const id=vcbId(r);
   const same=await sb('tx?select=id&id=eq.'+encodeURIComponent(id));
   if(same.length){await note('duplicate');return res.status(200).json({skipped:'duplicate'})}
